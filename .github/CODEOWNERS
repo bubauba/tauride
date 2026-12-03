@@ -1,0 +1,6 @@
+# Ревью владельца обязательно для PR в его папку.
+/frontend/   @bubauba
+/docs/pm/    @bubauba
+/docs/frontend/ @bubauba
+/docs/adr/   @bubauba
+# backend/ и ml/ — логины Аблая и Акжола добавляются, когда они получат доступ (задача PM-07).

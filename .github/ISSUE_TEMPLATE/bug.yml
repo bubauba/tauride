@@ -1,0 +1,30 @@
+name: Баг
+description: Что-то работает не так, как описано
+title: "[BUG] "
+labels: ["type:bug"]
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      value: |
+        1.
+        2.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидалось / получилось
+    validations:
+      required: true
+  - type: dropdown
+    id: device
+    attributes:
+      label: Устройство
+      options: [Телефон (< 900 px), Ноутбук (≥ 900 px), Оба]
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Серьёзность
+      options: ["S1 — блокирует сценарий защиты", "S2 — мешает", "S3 — косметика"]

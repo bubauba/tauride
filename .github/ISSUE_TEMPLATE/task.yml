@@ -1,0 +1,16 @@
+name: Техническая задача
+description: Работа без прямой пользовательской ценности (инфраструктура, рефакторинг, документация)
+title: "[TASK] "
+labels: ["type:task"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Что сделать и зачем
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Готово, когда
+      value: "- [ ] "
