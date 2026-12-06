@@ -69,7 +69,7 @@ ${
         .join('')}</nav>`
     : ''
 }
-<div class="hr"><button class="${cl ? 'on' : ''}" data-a="tab:client">Приложение</button><button class="${S.tab === 'admin' ? 'on' : ''}" data-a="tab:admin">Сотрудникам</button><button class="${S.tab === 'about' ? 'on' : ''}" data-a="tab:about">О проекте</button></div></header>`;
+<div class="hr"><button class="${cl ? 'on' : ''}" data-a="tab:client">Приложение</button><button class="${S.tab === 'admin' ? 'on' : ''}" data-a="tab:admin">Сотрудникам</button><button class="${S.tab === 'b3d' ? 'on' : ''}" data-a="tab:b3d">3D</button><button class="${S.tab === 'about' ? 'on' : ''}" data-a="tab:about">О проекте</button></div></header>`;
 }
 const sbHTML = () =>
   `<div class="sb"><span id="sbt">${clock()}</span><span><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5" width="3" height="7" rx="1"/><rect x="10" y="2" width="3" height="10" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3" fill="none" stroke="currentColor" opacity=".5"/><rect x="2" y="2" width="16" height="8" rx="1.5" fill="currentColor"/><rect x="23.5" y="4" width="2" height="4" rx="1" fill="currentColor" opacity=".5"/></svg></span></div>`;

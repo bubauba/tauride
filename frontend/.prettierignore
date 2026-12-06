@@ -1,3 +1,6 @@
 docs/screenshots
 node_modules
 *.md
+js/vendor
+js/data/forecast.js
+js/data/real_validation.js
