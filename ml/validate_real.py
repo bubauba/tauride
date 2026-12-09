@@ -8,10 +8,13 @@ import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 df = pd.read_csv(os.path.join(HERE, 'data', 'uci_bike_hour.csv'), parse_dates=['dteday'])
+# t — точное время (дата + час); по нему сортируем и режем «учебник» и «экзамен»
 df['t'] = df['dteday'] + pd.to_timedelta(df['hr'], unit='h')
 df = df.sort_values('t').reset_index(drop=True)
 
+# CUT — граница: всё ДО неё модель видит при обучении, всё ПОСЛЕ — экзамен (окт–дек 2012)
 CUT = pd.Timestamp('2012-10-01')           # всё до — учебник, после — экзамен (окт–дек 2012)
+# Признаки реального набора: час, день недели, рабочий/праздник, месяц, температура, влажность, ветер, погода (1 ясно … 4 ливень)
 FEATS = ['hr', 'weekday', 'workingday', 'holiday', 'mnth', 'temp', 'hum', 'windspeed', 'weathersit']
 tr, te = df[df.t < CUT], df[df.t >= CUT]
 
@@ -19,17 +22,21 @@ tr, te = df[df.t < CUT], df[df.t >= CUT]
 base = tr.groupby(['hr', 'workingday'])['cnt'].mean().rename('base')
 te = te.join(base, on=['hr', 'workingday'])
 # Поправка на рост спроса (в 2012 прокат вырос): база масштабируется на средний уровень последних 8 недель обучения
+# В 2012 прокат вырос по сравнению с 2011. Чтобы база была честной, масштабируем её на уровень последних 8 недель обучения.
 lvl = tr[tr.t >= CUT - pd.Timedelta(weeks=8)]['cnt'].mean() / tr['cnt'].mean()
 te['base_adj'] = te['base'] * lvl
 
 P = dict(objective='poisson', learning_rate=0.05, num_leaves=63, min_data_in_leaf=20,
          feature_fraction=0.9, bagging_fraction=0.9, bagging_freq=1, verbose=-1, seed=42)
 # Тренд роста: добавляем «номер дня» — иначе дерево не знает, что спрос растёт со временем
+# day_n — «сколько дней прошло с начала данных»: даёт модели понять, что спрос со временем растёт
 for d in (tr, te): d['day_n'] = (d['t'] - df['t'].min()).dt.days
 F2 = FEATS + ['day_n']
 m = lgb.train(P, lgb.Dataset(tr[F2], tr['cnt']), num_boost_round=600)
 te['pred'] = m.predict(te[F2])
 
+# Три способа измерить качество:
+#   MAE  — средняя ошибка в штуках; WAPE — ошибка в процентах от общего спроса; R² — доля объяснённых колебаний (1 = идеально)
 def mae(a, b): return float(np.mean(np.abs(a - b)))
 def wape(a, b): return float(np.sum(np.abs(a - b)) / np.sum(a))
 def r2(a, b): return float(1 - np.sum((a - b) ** 2) / np.sum((a - a.mean()) ** 2))
@@ -60,7 +67,7 @@ print('R²        база %.2f → модель %.2f' % (res['hour']['r2_base']
 print('MAE/3ч    база %.1f → модель %.1f' % (res['win3h']['mae_base'], res['win3h']['mae_model']))
 print('Важность:', ', '.join('%s %.0f%%' % (x['f'], x['pct']) for x in res['importance'][:6]))
 
-# График: неделя «экзамена», светлая тема
+# Дальше — только картинка для защиты: одна неделя «экзамена», факт против модели и базы «экзамена», светлая тема
 wk = te[(te.t >= '2012-11-12') & (te.t < '2012-11-19')]
 fig, ax = plt.subplots(figsize=(10, 3.8), dpi=140); fig.patch.set_facecolor('white')
 ax.plot(wk.t, wk.cnt, color='#1f2937', lw=1.6, label='Факт')

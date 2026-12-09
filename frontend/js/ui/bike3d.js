@@ -1,7 +1,20 @@
-/* TauRide · 3D-сюжет по прокрутке: разбор электро-MTB → сборка и подбор под рост → поездка по Алматы
-   с остановками у станций и достопримечательностей (Роща Баума → Медеу). Three.js r149, без внешних моделей.
-   Связь с продуктом: станции и высоты (ST), свободные велосипеды (fleet), прогноз спроса ML (DEM), тарифы (priceOf), размер рамы (sizeFor).
-   Фазы прокрутки p∈[0,1]: 0–.20 разбор · .20–.27 сборка · .27–.33 подбор · .33–.95 поездка с остановками · .95–1 итог. */
+/* TauRide · 3D-история «От рамы до Медеу».
+
+   КАК ЭТО УСТРОЕНО ПРОСТЫМИ СЛОВАМИ
+   • Это обычный код на JavaScript + библиотека Three.js (лежит в js/vendor/three.min.js). Она рисует 3D прямо в браузере на видеокарте
+     (технология WebGL). Blender и готовых 3D-моделей нет: велосипед, город, горы и достопримечательности «нарисованы» кодом из простых фигур
+     (цилиндры, коробки, шары, кольца). Поэтому весь файл работает из одного HTML и велосипед можно пересобирать под рост и вес клиента.
+   • Страница очень длинная, а сама 3D-сцена приклеена к экрану (sticky). Пока человек крутит страницу, код считает число p от 0 до 1
+     («сколько прокручено») и по нему решает, что показывать: разбор → сборка → подбор → поездка по остановкам → итог.
+   • Всё остальное (подписи деталей, карточки мест, панель роста и веса, HUD, мини-карта) — обычные HTML-элементы поверх канваса;
+     код каждый кадр двигает их в нужные места (проекция 3D-точки на экран).
+   • Связь с продуктом: станции и высоты (ST), свободные велосипеды (fleet), прогноз спроса ML (DEM), тарифы (priceOf), размер рамы (sizeFor).
+   • Три главные функции: renderBike3D() — разметка, initBike3D() — вся сцена и анимация, frame() — главный цикл (≈60 раз в секунду).
+
+   Фазы прокрутки p∈[0,1]: 0–.20 разбор · .20–.27 сборка · .27–.37 подбор под рост и вес · .37–.95 поездка с остановками · .95–1 итог.
+   Three.js r149 (MIT). Факты в карточках мест — справочные, см. docs/3D.md. */
+// Детали велосипеда для режима «разбор». Поля: id — имя группы деталей в 3D; n — подпись; spec — текст (зависит от настроек клиента c);
+// tie — как деталь связана с продуктом; dir — в какую сторону деталь «разлетается» при разборе; at — куда прикрепить подпись (перезаписывается в buildBike).
 const B3_PARTS = [
   {
     id: 'frame',
@@ -89,8 +102,11 @@ const B3_PARTS = [
     at: [0.95, 0.55, -0.1],
   },
 ];
+// Старт маршрута (не станция проката, а точка интереса). x, y — координаты на схеме города; el — высота над морем в метрах.
 const B3_POI = { id: 'poi', name: 'Роща Баума', x: 160, y: -108, el: 700, poi: true };
+// Порядок остановок: id станции из ST/STM (s1…s8) идут от Рощи Баума (poi) до Медеу (s8). По ним строится маршрут.
 const B3_ORDER = ['poi', 's1', 's2', 's4', 's5', 's6', 's3', 's7', 's8'];
+// Какая достопримечательность стоит у каждой остановки (в том же порядке, что B3_ORDER).
 const B3_STOPLM = [
   'grove',
   'arbat',
@@ -102,6 +118,7 @@ const B3_STOPLM = [
   'pond',
   'medeu',
 ];
+// Камера на каждом отрезке пути: [угол, расстояние, высота] относительно велосипеда. Между остановками значения плавно смешиваются (mix).
 const B3_CAM = [
   [0.9, 6.2, 1.8],
   [-2.5, 5.8, 1.5],
@@ -186,9 +203,11 @@ const B3_EXTRA = {
     near: 4,
   },
 };
+// Список точек маршрута: данные станций берём из приложения (STM), чтобы 3D показывал те же станции, что и экран «Приложение».
 function b3pts() {
   return B3_ORDER.map((id) => (id === 'poi' ? B3_POI : STM[id]));
 }
+// Возвращает HTML-каркас вкладки: canvas для 3D и обычные блоки поверх него. Код в initBike3D() находит их по id и управляет ими.
 function renderBike3D() {
   return `<section class="b3" id="b3"><div class="b3s" id="b3s"><canvas id="b3c" aria-label="3D-сцена: разбор электровелосипеда и поездка по Алматы"></canvas>
  <div class="b3h"><span class="b3k">Электро-MTB · TauRide</span><h1>От рамы до<br>Медеу</h1><p>Листайте вниз: велосипед разберётся, соберётся под ваш рост и поедет по Алматы с остановками у главных мест. Потяните мышью — повернуть.</p></div>
@@ -203,6 +222,8 @@ function renderBike3D() {
  <button class="b3pl" id="b3pl">▶ Показать</button>
  <div class="b3p"><i id="b3bar"></i></div></div></section>`;
 }
+// Запускается после того, как вкладка отрисована. Строит сцену (небо, рельеф, дорога, город, велосипед), вешает обработчики и запускает цикл frame().
+// Если уже была запущена старая сцена (вернулись на вкладку), её сначала останавливаем.
 function initBike3D() {
   if (window.__b3 && window.__b3.stop) window.__b3.stop();
   const $$ = (id) => document.getElementById(id);
@@ -212,17 +233,22 @@ function initBike3D() {
   if (!cv || !window.THREE) return;
   const T = THREE;
   T.ColorManagement.enabled = true;
+  // Масштабы сцены (подобраны на глаз): K — перевод координат схемы в 3D-единицы; YS — вертикальное сжатие рельефа (38 м высоты = 1 единица);
+  // KM — километров в одной единице схемы (для км и расхода батареи); LIFT — на сколько велосипед приподнят над дорогой, чтобы шина не «тонула».
   const V = (x, y, z) => new T.Vector3(x, y, z),
     K = 0.35,
     YS = 38,
     KM = 0.03,
     LIFT = 0.145;
+  // Три маленькие математические помощницы: clamp — зажать число в границы; sm — плавный переход 0→1 (smoothstep: без рывков в начале и конце);
+  // mix — смешать два числа (t=0 даёт a, t=1 даёт b). Ими сделана почти вся плавность: камера, разлёт деталей, появление подписей.
   const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)),
     sm = (a, b, x) => {
       x = clamp((x - a) / (b - a));
       return x * x * (3 - 2 * x);
     },
     mix = (a, b, t) => a + (b - a) * t;
+  // Рендерер — «художник»: берёт сцену и камеру и рисует кадр на canvas. Тени и антиалиасинг (сглаживание краёв) включены; плотность пикселей ограничена 2, чтобы не тормозить.
   const renderer = new T.WebGLRenderer({ canvas: cv, antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.outputEncoding = T.sRGBEncoding;
@@ -233,6 +259,7 @@ function initBike3D() {
   const HORIZ = 0xe9f0f6;
   scene.fog = new T.Fog(HORIZ, 110, 520);
   /* ---------- небо и окружение ---------- */
+  // Небо: огромная сфера с градиентом от горизонта к зениту. Градиент считает маленькая программа для видеокарты (шейдер, GLSL) — это текст в строках ниже.
   const skyMat = new T.ShaderMaterial({
     side: T.BackSide,
     depthWrite: false,
@@ -247,6 +274,7 @@ function initBike3D() {
   sky.renderOrder = -1;
   scene.add(sky);
   {
+    // Окружение для отражений: маленькая сцена с тремя светлыми панелями превращается в карту отражений (PMREM). Благодаря ей металл и лак рамы блестят естественно.
     const es = new T.Scene();
     es.add(new T.Mesh(new T.SphereGeometry(50, 24, 16), skyMat.clone()));
     const pan = (x, y, z, w, h, c) => {
@@ -265,6 +293,7 @@ function initBike3D() {
     scene.environment = pm.fromScene(es, 0.02).texture;
     pm.dispose();
   }
+  // Свет: мягкий общий (небо сверху, земля снизу) + «солнце» с тенями. Солнце каждый кадр едет за велосипедом, чтобы тень всегда была рядом.
   scene.add(new T.HemisphereLight(0xdfeaf5, 0x8a9a7c, 0.34));
   const sun = new T.DirectionalLight(0xfff1dc, 1.05);
   sun.castShadow = true;
@@ -280,6 +309,7 @@ function initBike3D() {
   });
   scene.add(sun, sun.target);
   /* ---------- маршрут, шум, рельеф ---------- */
+  // Шум для рельефа: hash — псевдослучайное число по координатам, vn — плавная интерполяция между ними, fbm — сумма 4 слоёв (крупные холмы + мелкие неровности).
   const hash = (x, y) => {
     let h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
     return h - Math.floor(h);
@@ -308,6 +338,7 @@ function initBike3D() {
     }
     return s;
   };
+  // Высота города над морем по линии «с севера на юг» (в метрах): пары [координата, высота]. Значения у станций настоящие (Арбат ≈ 800 м, Медеу ≈ 1690 м), между ними — линейно.
   const PROFILE = [
     [-400, 640],
     [-108, 700],
@@ -323,6 +354,7 @@ function initBike3D() {
     [560, 2900],
     [720, 3500],
   ];
+  // Базовая высота в точке по профилю (линейная интерполяция между соседними записями PROFILE).
   const baseM = (sy) => {
     if (sy <= PROFILE[0][0]) return PROFILE[0][1];
     for (let i = 1; i < PROFILE.length; i++) {
@@ -335,6 +367,7 @@ function initBike3D() {
   };
   const pts = b3pts(),
     N = pts.length;
+  // Маршрут: гладкая кривая, проходящая через все станции по порядку (сплайн Катмулла–Рома). По ней едет велосипед и по ней нарисована дорога.
   const curve = new T.CatmullRomCurve3(
     pts.map((p) => V(p.x, 0, p.y)),
     false,
@@ -347,6 +380,7 @@ function initBike3D() {
     const q = curve.getPoint(i / NS);
     cs.push([q.x, q.z]);
   }
+  // Ближайшая точка дороги к заданной точке: нужна, чтобы дома и деревья не вырастали на дороге и чтобы поднимать рельеф только вдали от неё.
   const nearPath = (x, y) => {
     let m = 1e9,
       k = 0;
@@ -363,6 +397,8 @@ function initBike3D() {
   };
   const distPath = (x, y) => nearPath(x, y)[0];
   const KT = [376, 190];
+  // Высота рельефа в точке (метры): базовый профиль + холмы шумом (вдали от дороги сильнее) + бугор Кок-Тобе + ровные площадки под достопримечательности.
+  // Вдоль самой дороги рельеф ровный (w≈0), поэтому она не прыгает вверх-вниз.
   const elevM = (sx, sy, dp) => {
     const d = dp === undefined ? distPath(sx, sy) : dp,
       w = sm(10, 48, d),
@@ -381,7 +417,9 @@ function initBike3D() {
       }
     return e;
   };
+  // Места, где рельеф выравнивается в «площадку», чтобы здания не стояли на склоне.
   const FLAT = ['zenkov', 'ferris', 'hotel', 'esentai', 'botsad', 'iitu', 'pond', 'medeu'];
+  // Метры высоты → высота в 3D-единицах (700 м — нулевой уровень, YS метров = 1 единица).
   const W = (v) => (v - 700) / YS;
   /* места достопримечательностей (координаты схемы); отодвигаем от дороги */
   const LMDEF = {
@@ -397,6 +435,8 @@ function initBike3D() {
     pond: [44, 326, 14, 17],
     medeu: [330, 396, 15, 22],
   };
+  // LMS — итоговые места достопримечательностей: если точка слишком близко к дороге, отодвигаем её на минимальное расстояние (mn);
+  // plat — высота площадки под зданием.
   const LMS = {};
   for (const k in LMDEF) {
     let [x, y, mn, cl] = LMDEF[k];
@@ -421,6 +461,7 @@ function initBike3D() {
     return false;
   };
   // сетка рельефа
+  // Сетка рельефа: 170×230 клеток на участке схемы. Для каждого узла считаем высоту (elevM), цвет по высоте (трава → камень → снег) и чуть шума, чтобы не было однотонно.
   const X0 = -230,
     X1 = 560,
     Y0 = -330,
@@ -473,6 +514,7 @@ function initBike3D() {
   );
   terrain.receiveShadow = true;
   scene.add(terrain);
+  // Высота земли в любой точке мира: берём 4 ближайших узла сетки и смешиваем (билинейная интерполяция). Нужна, чтобы ставить деревья и камеру на землю.
   const hAt = (wx, wz) => {
     const sx = wx / K + 170,
       sy = wz / K,
@@ -485,6 +527,7 @@ function initBike3D() {
       g = (a, b) => hm[b * (GX + 1) + a];
     return W(mix(mix(g(i, j), g(i + 1, j), u), mix(g(i, j + 1), g(i + 1, j + 1), u), v));
   };
+  // Точка маршрута по параметру t от 0 (старт) до 1 (Медеу), уже в мировых координатах. Главная функция положения велосипеда.
   const wp = (t) => {
     const q = curve.getPoint(clamp(t));
     return V((q.x - 170) * K, W(baseM(q.z)), q.z * K);
@@ -492,6 +535,7 @@ function initBike3D() {
   const roadY = (sy) => W(baseM(sy)) + 0.14;
   {
     const NR = 900;
+    // Дорога — не модель, а «лента» из треугольников вдоль кривой маршрута (ширина wd). Вторая такая лента узкая и прерывистая — это разметка.
     const mkRibbon = (wd, lift, skip) => {
       const P = [],
         I = [];
@@ -545,6 +589,8 @@ function initBike3D() {
     );
   }
   /* ---------- общие помощники для моделей ---------- */
+  // Помощники для построения моделей: LMm — материал (цвет, шероховатость); box/cyl/sph/ico — коробка, цилиндр, шар, многогранник; tube — труба между двумя точками;
+  // sign — табличка с текстом (рисуется на 2D-канвасе и натягивается как текстура).
   const LMm = (c, o = {}) =>
     new T.MeshStandardMaterial({
       color: c,
@@ -621,6 +667,8 @@ function initBike3D() {
     return V(x, hAt(x, z), z);
   };
   /* ---------- достопримечательности ---------- */
+  // Достопримечательности: каждая функция собирает группу из простых фигур (собор, колесо обозрения, гостиница, каток и т.д.). Это стилизация, а не точные копии.
+  // anim.push(...) добавляет мелкую анимацию (вращение колеса, мигание, фонтан).
   const MAKE = {
     grove() {
       const g = new T.Group(),
@@ -977,6 +1025,7 @@ function initBike3D() {
       return g;
     },
   };
+  // Для каждого места: [высота точки, на которую смотрит камера; размер места]. Камера на остановке подбирает расстояние по размеру.
   const LMH = {
     grove: [1, 4],
     arbat: [0.8, 3.5],
@@ -990,6 +1039,7 @@ function initBike3D() {
     pond: [0.6, 5],
     medeu: [0.8, 8],
   };
+  // Расставляем места по рельефу: берём самую низкую точку вокруг, чтобы здание не «висело» над склоном, и поворачиваем лицом к дороге.
   const lmW = {};
   for (const k in LMS) {
     const m = LMS[k],
@@ -1053,6 +1103,7 @@ function initBike3D() {
   }
   /* ---------- город, деревья, тополя ---------- */
   {
+    // Свой генератор случайных чисел с фиксированным началом (7): город получается одинаковым при каждом открытии (обычный Math.random давал бы новый каждый раз).
     const rnd = (() => {
       let s = 7;
       return () => (s = (s * 16807) % 2147483647) / 2147483647;
@@ -1069,6 +1120,7 @@ function initBike3D() {
       if (pts.some((p) => Math.hypot(p.x - sx, p.y - sy) < 16) || nearLM(sx, sy, 4)) continue;
       bl.push([sx, sy]);
     }
+    // InstancedMesh — одна фигура, нарисованная тысячу раз за один вызов видеокарте. Так 1500 домов и тысячи деревьев не тормозят. Каждому экземпляру задаём положение, размер и цвет.
     const bi = new T.InstancedMesh(
       new T.BoxGeometry(1, 1, 1),
       new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, envMapIntensity: 0.25 }),
@@ -1190,6 +1242,7 @@ function initBike3D() {
     scene.add(pi);
   }
   /* ---------- станции: столбы сбоку от дороги ---------- */
+  // Столбы-«булавки» станций: ставим рядом с дорогой (сбоку, в сторону достопримечательности), чтобы велосипед не проезжал сквозь столб.
   const stT = pts.map((_, i) => i / (N - 1)),
     pinMat = new T.MeshStandardMaterial({
       color: 0xff4b1f,
@@ -1230,10 +1283,12 @@ function initBike3D() {
     pinG.push(g);
   });
   /* ---------- велосипед: геометрия собирается под рост и вес клиента ---------- */
+  // rig — «каркас» велосипеда: группа, внутри которой лежат все детали. Двигая rig, двигаем весь велосипед; двигая детали внутри — делаем разбор.
   const rig = new T.Group();
   scene.add(rig);
   const M = (c, r = 0.45, m = 0.2) =>
     new T.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+  // Материалы велосипеда: рама — лакированный металл (clearcoat), шины — резина, обод и сталь — металл, батарея, бирюзовые акценты и т.д.
   const mat = {
     frame: new T.MeshPhysicalMaterial({
       color: 0xf03a0c,
@@ -1272,6 +1327,8 @@ function initBike3D() {
   const hiMat = new Map();
   /* Правила подбора (упрощённые, по типичным таблицам производителей; см. docs/3D.md) */
   const bikeCfg = (h, w) => {
+    // Конфигуратор: из роста h и веса w считаем параметры. size — размер рамы (та же функция sizeFor, что у AI-агента); saddle — высота седла (0,883 × длина ноги ≈ 0,47 × рост);
+    // bar/stem/crank — руль, вынос, шатуны по росту; heavy (≥95 кг) — усиленный комплект; range — запас хода (чем тяжелее, тем меньше); wf — коэффициент расхода батареи.
     const size = sizeFor(h, 'ebike'),
       k = size === 'L' ? 1 : 0.95,
       heavy = w >= 95;
@@ -1302,6 +1359,7 @@ function initBike3D() {
     };
   };
   let cfg = bikeCfg(178, 75);
+  // Строит велосипед заново под настройки c. Вызывается при каждом движении ползунков (не чаще кадра). Старые детали сначала удаляем и освобождаем память.
   const buildBike = (c) => {
     rig.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
@@ -1327,6 +1385,8 @@ function initBike3D() {
       rig.add(g);
       return g;
     };
+    // Опорные точки рамы (в единицах сцены): BB — каретка, SC — верх подседельной трубы, HT/HB — верх и низ рулевой, RH — задняя втулка, FX/RX — оси колёс.
+    // Рама L длиннее и выше (k=1), M чуть меньше (0,95). Усиленный комплект (heavy) — трубы толще в tr раз.
     const k = c.k,
       tr = c.heavy ? 1.25 : 1,
       R = 0.555,
@@ -1337,6 +1397,7 @@ function initBike3D() {
       HT = [FX - 0.21, SC[1], 0],
       HB = [FX - 0.15, SC[1] - 0.24, 0],
       RH = [RX, R, 0];
+    // Рама: четыре главные трубы + задние перья. tube() соединяет две точки цилиндром нужной толщины.
     const fr = mk('frame');
     [
       [BB, SC, 0.035],
@@ -1360,6 +1421,7 @@ function initBike3D() {
     );
     fk.add(tube([crown[0], crown[1], -0.04], [crown[0], crown[1], 0.04], 0.03, mat.dark));
     const tt = c.heavy ? 0.07 : 0.055;
+    // Колесо: покрышка (тор) + протектор (маленькие коробки по кругу) + обод + втулка + спицы (их число зависит от веса: 32 или 36). Группа sp вращается при езде.
     const wheel = (id, cx) => {
       const g = mk(id),
         sp = new T.Group();
@@ -1401,6 +1463,7 @@ function initBike3D() {
     const disp = new T.Mesh(new T.BoxGeometry(0.1, 0.04, 0.07), mat.acc);
     disp.position.set(BX, BY + 0.04, 0);
     br.add(disp);
+    // Высота седла: считаем из сантиметров конфигуратора и зажимаем в разумные границы, чтобы штырь не вылезал из рамы.
     let SY = BB[1] + (c.saddle / 100) * 1.45;
     SY = clamp(SY, SC[1] + 0.1, SC[1] + 0.62);
     const SX = SC[0] - (SY - SC[1]) * 0.25;
@@ -1411,6 +1474,7 @@ function initBike3D() {
     sd.position.set(SX, SY, 0);
     sd.scale.set(1, 1, 1.6);
     st.add(sd);
+    // Мотор, батарея и трансмиссия — отдельные группы, чтобы при разборе они разлетались независимо.
     const mo = mk('motor');
     const mb = new T.Mesh(new T.CylinderGeometry(0.1, 0.1, 0.2, 24), mat.dark);
     mb.rotation.x = Math.PI / 2;
@@ -1489,6 +1553,7 @@ function initBike3D() {
     rig.traverse((o) => {
       if (o.isMesh) o.castShadow = true;
     });
+    // Точки, куда крепятся подписи деталей (в координатах велосипеда).
     const AT = {
       frame: [(SC[0] + HB[0]) / 2, (SC[1] + HB[1]) / 2 - 0.15, 0],
       fork: [FX - 0.05, 0.75, 0],
@@ -1509,6 +1574,7 @@ function initBike3D() {
     );
   };
   buildBike(cfg);
+  // Подсветка детали: временно подменяем материал на копию со свечением. Оригинал хранится в userData.m0, чтобы вернуть.
   const hi = (o, on) => {
     if (!o.isMesh) return;
     if (on) {
@@ -1523,6 +1589,8 @@ function initBike3D() {
     } else o.material = o.userData.m0;
   };
   /* ---------- данные маршрута ---------- */
+  // Таблица маршрута: для 900 точек считаем пройденный путь d (км), затраченную энергию wh и уклон. Расчёт упрощённый: плоская дорога ≈3 Вт·ч/км, в гору добавляется пропорционально уклону.
+  // По индексу точки потом берём высоту, уклон, батарею и км для HUD.
   const TAB = [];
   {
     let d = 0,
@@ -1551,6 +1619,7 @@ function initBike3D() {
       return s / n;
     };
   /* ---------- интерфейс ---------- */
+  // Интерфейс поверх 3D: находим элементы по id, создаём кнопки-подписи деталей (labs) и булавки станций (pinL), палитру цветов рамы.
   const labBox = $$('b3l'),
     pinBox = $$('b3pins'),
     card = $$('b3card'),
@@ -1625,6 +1694,7 @@ function initBike3D() {
             : '')
     );
   };
+  // Ползунки роста и веса: считаем конфиг, обновляем текст в панели и пересобираем велосипед. requestAnimationFrame + флаг rbPend не дают пересобирать чаще одного раза за кадр.
   const upd = () => {
     const h = +rng.value,
       w = +wrng.value;
@@ -1658,6 +1728,8 @@ function initBike3D() {
     S.sel.size = cfg.size;
     go('bike');
   });
+  // Состояние сцены: pin — какую деталь закрепили; p — сырое значение прокрутки (0…1); pS — сглаженное значение (его «догоняет» p); yaw — поворот мышью;
+  // head/pitch — направление и наклон велосипеда; present — режим автопоказа; first — первый кадр (без плавных переходов).
   let pin = null,
     active = -1,
     hoverKey = null,
@@ -1676,6 +1748,7 @@ function initBike3D() {
     tPrev = 0,
     first = true,
     cardKey = '';
+  // Выделить деталь номер i: подсветить её в 3D, подсветить подпись и показать карточку с описанием (spec зависит от текущего конфига).
   const setActive = (i) => {
     if (i === active) return;
     active = i;
@@ -1697,9 +1770,11 @@ function initBike3D() {
       setActive(i);
     });
   });
+  // Границы фаз: RS — начало поездки (p), RE — конец; rideP(k) — значение p, при котором велосипед у остановки k. Нужны, чтобы клик по булавке прокручивал страницу к нужной остановке.
   const RS = 0.37,
     RE = 0.95,
     rideP = (k) => RS + ((RE - RS) * k) / (N - 1);
+  // Плавно прокрутить страницу так, чтобы прогресс стал pp (используется кликами по булавкам и мини-карте).
   const scrollToP = (pp) => {
     const r = sec.getBoundingClientRect(),
       h = r.height - innerHeight,
@@ -1737,12 +1812,14 @@ function initBike3D() {
   }
   const dot = $$('b3dot'),
     done = $$('b3done');
+  // ГЛАВНАЯ СВЯЗЬ «ПРОКРУТКА → 3D»: положение блока на странице превращаем в число p от 0 до 1. Дальше frame() выбирает по p, что происходит в сцене.
   const onScroll = () => {
     const r = sec.getBoundingClientRect(),
       h = r.height - innerHeight;
     p = clamp(-r.top / Math.max(1, h));
     pin = null;
   };
+  // Подгоняем размер canvas под экран (и под высоту шапки) и обновляем соотношение сторон камеры.
   const resize = () => {
     const hh = (document.querySelector('.ah') || { offsetHeight: 58 }).offsetHeight;
     stage.style.top = hh + 'px';
@@ -1753,6 +1830,7 @@ function initBike3D() {
     cam.aspect = w / h;
     cam.updateProjectionMatrix();
   };
+  // Вращение сцены мышью/пальцем: горизонтальный жест меняет yaw. touchAction='pan-y' оставляет вертикальный жест странице, чтобы можно было листать.
   cv.style.touchAction = 'pan-y';
   cv.addEventListener('pointerdown', (ev) => {
     drag = { x: ev.clientX, y: tYaw };
@@ -1784,6 +1862,7 @@ function initBike3D() {
     addEventListener(ev, stopPresent, { passive: true })
   );
   cv.addEventListener('pointerdown', stopPresent);
+  // HTML карточки места: описание из B3_INFO + живые данные приложения (высота, свободные велосипеды, прогноз ML на 3 часа) + кнопка «Велосипеды на станции».
   const cardHTML = (key) => {
     if (key.startsWith('l:')) {
       const x = B3_EXTRA[key.slice(2)];
@@ -1800,6 +1879,7 @@ function initBike3D() {
     );
   };
   /* ---------- камеры ---------- */
+  // КАМЕРА. L2W переводит «позицию относительно велосипеда» (угол, расстояние, высота) в мировую точку с учётом его направления.
   const L2W = (q, a, r, h) => {
     const c = Math.cos(head),
       sn = Math.sin(head),
@@ -1812,6 +1892,7 @@ function initBike3D() {
     a.y += LIFT;
     return a;
   });
+  // Кинематографичная камера на остановке k: ставим камеру сбоку от велосипеда так, чтобы в кадре были и он, и достопримечательность; drift — лёгкий дрейф вокруг.
   const stopCam = (k, drift) => {
     const B = stopPos[k],
       L = lmW[B3_STOPLM[k]];
@@ -1832,6 +1913,8 @@ function initBike3D() {
   const tmp = V(0, 0, 0),
     camP = V(0, 5, 10),
     camL = V(0, 1, 0);
+  // ГЛАВНЫЙ ЦИКЛ: вызывается браузером перед каждым кадром (≈60 раз/с). Каждый кадр: 1) считаем сглаженный прогресс, 2) двигаем велосипед и детали,
+  // 3) ставим камеру, 4) двигаем подписи и карточки, 5) обновляем HUD и мини-карту, 6) рисуем сцену. dt — время с прошлого кадра, чтобы скорость не зависела от мощности устройства.
   const frame = (now) => {
     if (!alive) return;
     if (!document.body.contains(cv)) {
@@ -1852,6 +1935,7 @@ function initBike3D() {
         }
       } else stopPresent();
     }
+    // Сглаживание: pS «догоняет» p по экспоненте (формула 1−e^(−dt·k) не зависит от fps). Из-за неё движение плавное, а не дёргается вместе с колесом мыши.
     const kS = 1 - Math.exp(-dt * 5);
     pS += (p - pS) * kS;
     if (Math.abs(p - pS) < 1e-5) pS = p;
@@ -1859,6 +1943,8 @@ function initBike3D() {
     e = sm(0.02, 0.09, P) * (1 - sm(0.2, 0.27, P));
     yaw += (tYaw - yaw) * (1 - Math.exp(-dt * 8));
     if (!drag) tYaw *= Math.pow(0.5, dt / 2.5);
+    // Где мы на маршруте: rq — доля поездки (0…1), i0 — номер текущего отрезка между остановками, f — доля отрезка, fe — та же доля, но сглаженная (велосипед тормозит у остановки).
+    // u — итоговый параметр точки на кривой.
     const rq = clamp((P - RS) / (RE - RS)),
       s = rq * (N - 1),
       i0 = Math.min(N - 2, Math.floor(s)),
@@ -1873,6 +1959,7 @@ function initBike3D() {
       hz = q2.z - q0.z,
       hy = q2.y - q0.y,
       hl = Math.hypot(hx, hz) || 1;
+    // Направление движения: считаем из соседних точек маршрута; поворот сглаживаем, чтобы на изгибах велосипед не дёргался.
     const hh = Math.atan2(-hz, hx);
     if (head === null) head = hh;
     let dh = hh - head;
@@ -1880,9 +1967,11 @@ function initBike3D() {
     head += dh * (first ? 1 : 1 - Math.exp(-dt * 6));
     const tp = P < RS ? 0 : Math.atan2(hy, hl) * 0.45;
     pitch += (tp - pitch) * (1 - Math.exp(-dt * 6));
+    // Ставим велосипед на дорогу в точку q, поворачиваем по ходу и наклоняем по уклону (pitch).
     rig.position.set(q.x, q.y + LIFT, q.z);
     rig.rotation.order = 'YZX';
     rig.rotation.set(0, head, pitch);
+    // Колёса и педали крутятся строго по пройденному пути (du), а не по времени: остановил прокрутку — колёса стоят; вниз-вверх — крутятся назад-вперёд.
     const du = TAB[idx].d;
     spin.forEach((sp) => {
       sp.rotation.z = ((-du / KM) * K) / 0.555;
@@ -1892,6 +1981,7 @@ function initBike3D() {
       slope = smoothSlope(idx),
       assist = riding ? clamp(slope / 0.1) : 0;
     parts.forEach((qp) => {
+      // Разбор деталей: смещение детали = её направление dir × коэффициент e (e растёт от 0 до 1 при разборе и обратно при сборке).
       const d = qp.dir;
       qp.g.position.set(d[0] * e, d[1] * e, d[2] * e);
     });
@@ -1902,6 +1992,7 @@ function initBike3D() {
     });
     anim.forEach((a) => a(now));
     // камера
+    // cP — куда поставить камеру, cL — куда она смотрит. До поездки камера облетает велосипед; при поездке смешиваем пресет отрезка (B3_CAM) с кинематографичным видом остановки (stopCam).
     let cP, cL;
     const ex = sm(0.2, 0.27, P),
       pn = sm(0.27, RS, P);
@@ -1930,6 +2021,7 @@ function initBike3D() {
         cL.lerp(sl, sw);
       }
     }
+    // Финал (p>0.955): камера поднимается над городом, показывая весь маршрут целиком.
     const wf = sm(0.955, 1, P);
     if (wf > 0) {
       const mid = wp(0.55),
@@ -1937,6 +2029,7 @@ function initBike3D() {
       cP.lerp(V(mid.x + 4, mid.y + 78, mid.z - 150), wf);
       cL.lerp(V(ml.x, ml.y + 8, ml.z), wf);
     }
+    // Камера не должна уйти под землю: минимум 1,3 единицы над рельефом.
     cP.y = Math.max(cP.y, hAt(cP.x, cP.z) + 1.3);
     if (first) {
       camP.copy(cP);
@@ -1945,12 +2038,14 @@ function initBike3D() {
       camP.lerp(cP, 1 - Math.exp(-dt * 6));
       camL.lerp(cL, 1 - Math.exp(-dt * 7));
     }
+    // Камера не прыгает в новую точку, а плавно «подтягивается» к ней (camP, camL) — это и даёт киношную плавность.
     cam.position.copy(camP);
     cam.lookAt(camL);
     sky.position.copy(cam.position);
     sun.position.set(rig.position.x + 26, rig.position.y + 44, rig.position.z + 18);
     sun.target.position.copy(rig.position);
     // детали
+    // Детали при разборе: если пользователь не закрепил деталь, подсвечиваем по очереди по мере прокрутки (p от 0.09 до 0.2).
     if (pin === null)
       setActive(
         P > 0.09 && P < 0.2
@@ -1971,6 +2066,7 @@ function initBike3D() {
       labs[i].style.opacity = on ? String(Math.min(1, e * 1.6)) : '0';
       labs[i].style.pointerEvents = on && e > 0.25 ? 'auto' : 'none';
     });
+    // Булавки станций: переводим 3D-точку в экранные пиксели (project) и двигаем HTML-кнопки. Видны только вблизи и в фазе поездки.
     const ridePh = P >= RS - 0.02;
     pinG.forEach((g) => {
       g.visible = g.position.distanceTo(cam.position) > 4;
@@ -1992,6 +2088,7 @@ function initBike3D() {
       pinL[i].style.pointerEvents = vis ? 'auto' : 'none';
     });
     // карточка места
+    // Какая карточка места нужна сейчас: при наведении мыши — выбранная, иначе — ближайшая остановка, если велосипед рядом с ней.
     let want = '';
     if (hoverKey && ridePh) want = hoverKey;
     else if (riding && wf < 0.4 && P >= RS) {
@@ -2005,6 +2102,8 @@ function initBike3D() {
     }
     stc.classList.toggle('on', !!want);
     // HUD
+    // HUD: батарея = 100% минус энергия пути (wh), умноженная на коэффициент веса клиента (cfg.wf), делённая на ёмкость; часы и тариф считаем через функции продукта (durFor, priceOf).
+    // Расчёт упрощённый (оценка), а не измерение.
     const bat = Math.max(0, 100 - (TAB[idx].wh * cfg.wf) / 5),
       hours = TAB[idx].d / 17 + rq * N * 0.02,
       dur = durFor(Math.max(0.2, hours)),
@@ -2013,6 +2112,7 @@ function initBike3D() {
     hud.classList.toggle('on', showHud);
     if (showHud)
       hud.innerHTML = `<div><i>${Math.round(TAB[idx].e)} м</i><span>высота</span></div><div><i>${Math.max(0, slope * 100).toFixed(0)}%</i><span>уклон</span></div><div><i>${Math.round(bat)}%</i><span>батарея</span><u style="--v:${bat}%"></u></div><div><i>${Math.round(assist * 100)}%</i><span>помощь мотора</span><u style="--v:${assist * 100}%"></u></div><div><i>${TAB[idx].d.toFixed(1)} км</i><span>≈ пройдено</span></div><div><i>${fmt(price)}</i><span>тариф: ${durName(dur)}</span></div>`;
+    // Итоговая карточка маршрута: км, набор высоты, остаток заряда и тариф; кнопки «Забронировать» и «Подобрать с AI» ведут обратно в приложение.
     const fin = P > 0.955;
     sum.classList.toggle('on', fin);
     if (fin && !sum._r) {
@@ -2040,6 +2140,7 @@ function initBike3D() {
     renderer.render(scene, cam);
     raf = requestAnimationFrame(frame);
   };
+  // Остановка сцены при уходе с вкладки: отменяем цикл, снимаем обработчики и освобождаем видеопамять (иначе сцены накапливались бы).
   const stop = () => {
     alive = false;
     cancelAnimationFrame(raf);
@@ -2047,6 +2148,7 @@ function initBike3D() {
     removeEventListener('resize', resize);
     renderer.dispose();
   };
+  // Доступ из консоли для проверки и тестов: __b3.stop() и __b3.debug (текущий прогресс, позиции камеры и велосипеда). На работу сцены не влияет.
   window.__b3 = {
     stop,
     debug: {
@@ -2061,6 +2163,7 @@ function initBike3D() {
       }),
     },
   };
+  // Старт: подогнать размер, посчитать прогресс прокрутки и запустить цикл кадров
   resize();
   onScroll();
   raf = requestAnimationFrame(frame);
