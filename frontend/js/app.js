@@ -253,6 +253,15 @@ document.addEventListener('click', (e) => {
       S.fleetF = v;
       renderMain();
       break;
+    case 'fc-w':
+    case 'fc-t':
+    case 'fc-r': {
+      if (!window.FCS) break;
+      FCS[a === 'fc-w' ? 'wk' : a === 'fc-t' ? 't' : 'r'] = +v;
+      fcApply();
+      renderMain();
+      break;
+    }
   }
 });
 document.addEventListener('submit', (e) => {
