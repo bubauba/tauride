@@ -20,6 +20,7 @@ function scrHome() {
 <div class="wx"><span class="sun"></span><div style="flex:1"><b>${WEATHER.t}</b> <span class="sm">${WEATHER.d}, ветер ${WEATHER.wind}</span><div class="sm mut">Воздух: AQI ${WEATHER.aqi}, ${WEATHER.aqiT} · хороший день для поездки</div></div></div>
 ${act}
 <button class="aibig" data-a="go:ai"><span><b>Подобрать велосипед с AI</b><span>Опишите поездку — агент подберёт модель, размер рамы, экипировку и оформит бронь</span></span><i>${ic('spark', 26)}</i></button>
+<button class="aibig" data-a="tab:b3d" style="background:var(--sup);color:var(--supi)"><span><b>От рамы до Медеу в 3D</b><span>Разбор электро-MTB, подбор под рост и поездка по станциям Алматы</span></span><i>${ic('grid', 26)}</i></button>
 <div class="row2"><button class="tile" data-a="nav:catalog">${ic('grid')}<b>Каталог</b><span>${MODELS.length} моделей, 5 типов</span></button><button class="tile" data-a="nav:map">${ic('map')}<b>Станции</b><span>${fleet.filter((u) => u.status === 'free').length} велосипедов свободно</span></button></div></div>
 <div class="hc"><div class="sec">Станции на карте<button data-a="nav:map">Открыть</button></div><div class="mapmini">${mapSVG(false)}</div></div>
 <div class="hc full"><div class="sec">Популярное<button data-a="nav:catalog">Весь каталог</button></div><div class="hs">${['m5', 'm1', 'm6', 'm3', 'm7', 'm8'].map((id) => mcard(MD[id])).join('')}</div></div></div>`;
