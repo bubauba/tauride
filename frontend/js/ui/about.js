@@ -136,7 +136,7 @@ function renderMain() {
   const cl = S.tab === 'client';
   const view = cl
     ? `<div class="${NARROW.includes(S.scr) ? 'narrow' : 'wide'}">${(SCR[S.scr] || scrHome)()}</div>`
-    : `<div class="pg">${S.tab === 'admin' ? renderAdmin() : renderAbout()}</div>`;
+    : `<div class="${S.tab === 'b3d' ? 'pg b3pg' : 'pg'}">${S.tab === 'admin' ? renderAdmin() : S.tab === 'b3d' ? renderBike3D() : renderAbout()}</div>`;
   $('#root').innerHTML =
     `<div class="appc">${headHTML()}<main class="vw ${cl ? (S.scr === 'ai' ? 'ai' : '') : 'nonav'}" id="view">${view}</main>${cl ? navHTML(S.scr) : ''}<div class="ovl ${S.pay.step ? 'on' : ''}" id="ovl">${ovlHTML()}</div></div>`;
   if (cl && S.scr === 'ai') {
@@ -144,4 +144,9 @@ function renderMain() {
     if (m) m.scrollTop = m.scrollHeight;
   }
   renderTrace();
+  if (S.tab === 'b3d') initBike3D();
+  else if (window.__b3 && window.__b3.stop) {
+    window.__b3.stop();
+    window.__b3 = null;
+  }
 }
