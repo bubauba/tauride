@@ -1,0 +1,61 @@
+{
+ "dataset": "Capital Bikeshare (Washington DC), UCI Bike Sharing, 2011–2012, 17 379 часов",
+ "train_rows": 15211,
+ "test_rows": 2168,
+ "test_period": "2012-10-01 … 2012-12-31",
+ "hour": {
+  "mae_base": 92.76642860915821,
+  "mae_model": 49.221415328964135,
+  "wape_base": 0.4232112782442058,
+  "wape_model": 0.2245538435690446,
+  "r2_base": 0.469220578030345,
+  "r2_model": 0.8594540343546071,
+  "improvement_pct": 46.9
+ },
+ "win3h": {
+  "mae_base": 265.45832456978786,
+  "mae_model": 133.83566172070624
+ },
+ "importance": [
+  {
+   "f": "hr",
+   "pct": 65.1
+  },
+  {
+   "f": "day_n",
+   "pct": 13.1
+  },
+  {
+   "f": "temp",
+   "pct": 9.0
+  },
+  {
+   "f": "workingday",
+   "pct": 6.5
+  },
+  {
+   "f": "hum",
+   "pct": 2.4
+  },
+  {
+   "f": "weekday",
+   "pct": 1.8
+  },
+  {
+   "f": "weathersit",
+   "pct": 1.4
+  },
+  {
+   "f": "mnth",
+   "pct": 0.3
+  },
+  {
+   "f": "windspeed",
+   "pct": 0.3
+  },
+  {
+   "f": "holiday",
+   "pct": 0.1
+  }
+ ]
+}
